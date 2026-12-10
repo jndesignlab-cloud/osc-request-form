@@ -1,6 +1,6 @@
 /****************************************************
  * OSC SERVICE REQUEST FORM
- * Frontend Version: 1.2.0
+ * Frontend Version: 1.3.0 — Supabase-first optional cutover
  *
  * Adds live availability checking from the OSC Dashboard.
  ****************************************************/
@@ -12,6 +12,13 @@ const FORM_STATUS_API_URL =
   'https://script.google.com/macros/s/AKfycbx95aSPGw_UHjT6zgXaJ515rG4Su4l4gjAuZl0qkf3keOBop7AmRdTtcphkbjMpVa2iiA/exec';
 
 const TRACKER_URL = 'https://bit.ly/OSC-MCR-Tracker';
+
+// Preserve the old endpoint until Supabase is explicitly enabled in form-v2-config.js.
+// Once enabled, NEVER silently fall back after a network error: that could duplicate requests.
+let oscPendingSubmission = null;
+function oscFormV2Enabled() {
+  return window.OSC_FORM_V2 && window.OSC_FORM_V2.ENABLED === true;
+}
 
 const DEFAULT_CLOSED_MESSAGE =
   'We are not currently receiving requests as of now. Please check back later or contact the Office of Strategic Communications for assistance.';
@@ -654,13 +661,37 @@ form.addEventListener(
           formData.get('remarks')
       };
 
-      const response = await fetch(
-        API_URL,
-        {
-          method: 'POST',
-          body: JSON.stringify(payload)
+      const usingSupabase = oscFormV2Enabled();
+      let endpoint = API_URL;
+      let body = JSON.stringify(payload);
+      let requestHeaders = undefined;
+
+      if (usingSupabase) {
+        endpoint = String(window.OSC_FORM_V2.FUNCTION_URL || '');
+        if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/osc-form$/.test(endpoint)) {
+          throw new Error('OSC Form Supabase endpoint is not configured correctly.');
         }
-      );
+        // Retain the nonce after an uncertain network failure. A changed
+        // payload starts a new submission, preventing accidental stale retries.
+        const signature = JSON.stringify(payload);
+        if (!oscPendingSubmission || oscPendingSubmission.signature !== signature) {
+          oscPendingSubmission = { signature, nonce: crypto.randomUUID() };
+        }
+        body = JSON.stringify({
+          action: 'submit',
+          nonce: oscPendingSubmission.nonce,
+          privacyAgreed: !!(privacyAgree && privacyAgree.checked),
+          website: String(formData.get('website') || ''),
+          data: payload
+        });
+        requestHeaders = { 'Content-Type': 'application/json' };
+      }
+
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: requestHeaders,
+        body
+      });
 
       const result =
         await response.json();
@@ -674,6 +705,8 @@ form.addEventListener(
 
       successRID.textContent =
         result.requestID || 'RID000';
+      // Reset idempotency only after the server confirms that it saved the request.
+      oscPendingSubmission = null;
 
       successModal.classList.remove(
         'hidden'
