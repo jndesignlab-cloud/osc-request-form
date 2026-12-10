@@ -1,6 +1,6 @@
 /****************************************************
  * OSC SERVICE REQUEST FORM
- * Frontend Version: 1.3.0 — Supabase-first optional cutover
+ * Frontend Version: 1.3.1 — Supabase availability service
  *
  * Adds live availability checking from the OSC Dashboard.
  ****************************************************/
@@ -773,6 +773,11 @@ function checkFormAvailabilityOnLoad() {
 }
 
 function getFormStatus() {
+  // Supabase-first intake must check the same authoritative switch used
+  // by the osc-form submit endpoint, not the retired Dashboard JSONP URL.
+  if (oscFormV2Enabled()) {
+    return getSupabaseFormStatus();
+  }
   return callFormStatusApi(
     'getFormStatus'
   ).then((response) => {
@@ -793,6 +798,35 @@ function getFormStatus() {
         DEFAULT_CLOSED_MESSAGE
     };
   });
+}
+
+async function getSupabaseFormStatus() {
+  const endpoint = String(window.OSC_FORM_V2.FUNCTION_URL || '');
+  if (!/^https:\/\/[a-z0-9-]+\.supabase\.co\/functions\/v1\/osc-form$/.test(endpoint)) {
+    throw new Error('OSC Supabase Form availability endpoint is not configured.');
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'status' }),
+      cache: 'no-store',
+      signal: controller.signal,
+    });
+    const result = await response.json();
+    if (!response.ok || result.success !== true || typeof result.enabled !== 'boolean') {
+      throw new Error(result.message || 'Unable to check form availability.');
+    }
+    return {
+      enabled: result.enabled,
+      message: result.message || DEFAULT_CLOSED_MESSAGE,
+    };
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 function callFormStatusApi(action) {
