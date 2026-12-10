@@ -75,6 +75,11 @@
   </section>
 
   <form id="requestForm">
+    <!-- Honeypot: not visible to visitors, used by the public intake endpoint -->
+    <div aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden">
+      <label for="oscWebsiteTrap">Website (leave blank)</label>
+      <input id="oscWebsiteTrap" name="website" type="text" tabindex="-1" autocomplete="off" />
+    </div>
 
     <!-- REQUESTER INFORMATION -->
     <section class="form-card">
@@ -439,6 +444,7 @@
 
 </main>
 
+<script src="form-v2-config.js"></script>
 <script src="script.js"></script>
 
 </body>
